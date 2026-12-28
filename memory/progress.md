@@ -87,10 +87,11 @@
 
 ## Offene Punkte
 
-- [ ] **Nur manuell möglich:** GitHub-Repo-Topics setzen (Repo → About →
-      Zahnrad → Topics, z.B. `home-assistant`, `hacs`, `climate`, `infrared`,
-      `broadlink`, `esphome`). Letzter roter HACS-Check (1/9); per API-Token
-      dieser Session nicht setzbar — kein MCP-Tool dafür vorhanden.
+- [x] GitHub-Repo-Topics gesetzt (2026-12-28), damit ist der letzte rote
+      HACS-Check behoben.
+- [ ] GitHub schaltet den wöchentlichen `Validate`-Lauf nach 60 Tagen ohne
+      Commit ab (war seit Oktober der Fall, am 2026-12-28 wieder aktiviert).
+      Dann laufen auch PR-Checks nicht: Actions → Validate → Enable workflow.
 - [ ] Optional: Icon zusätzlich im `home-assistant/brands`-Repo einreichen
       (dann erscheint es auch in der HA-Integrationsliste, nicht nur in HACS).
 - [ ] Optional: Panel um „Code lernen" erweitern (Broadlink `remote.learn_command`
