@@ -87,8 +87,10 @@
 
 ## Offene Punkte
 
-- [x] GitHub-Repo-Topics gesetzt (2026-12-28), damit ist der letzte rote
-      HACS-Check behoben.
+- [ ] **Nur manuell möglich:** GitHub-Repo-Topics setzen (Repo → About →
+      Zahnrad → Topics, z.B. `home-assistant`, `hacs`, `climate`, `infrared`,
+      `broadlink`, `esphome`). Letzter roter HACS-Check (1/9); die Sitzung
+      darf Topics nicht schreiben (403, zuletzt 2026-12-28 versucht).
 - [ ] GitHub schaltet den wöchentlichen `Validate`-Lauf nach 60 Tagen ohne
       Commit ab (war seit Oktober der Fall, am 2026-12-28 wieder aktiviert).
       Dann laufen auch PR-Checks nicht: Actions → Validate → Enable workflow.
