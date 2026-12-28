@@ -1,11 +1,18 @@
 """Config flow for Transcold IR Climate integration."""
 
+from typing import Any
+
 import voluptuous as vol
 
-from homeassistant import config_entries
-from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_NAME
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     EntitySelector,
@@ -13,35 +20,48 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
 
 from .const import (
-    DOMAIN,
-    CONF_REMOTE_ENTITY,
     CONF_ESPHOME_SERVICE,
-    CONF_MIN_TEMP,
-    CONF_MAX_TEMP,
-    CONF_TARGET_TEMP,
+    CONF_INFRARED_ENTITY,
     CONF_INITIAL_OPERATION_MODE,
-    CONF_COMMAND_FORMAT,
+    CONF_MAX_TEMP,
+    CONF_MIN_TEMP,
     CONF_PROTOCOL,
-    DEFAULT_NAME,
-    DEFAULT_MIN_TEMP,
-    DEFAULT_MAX_TEMP,
-    DEFAULT_TARGET_TEMP,
+    CONF_REMOTE_ENTITY,
+    CONF_TARGET_TEMP,
     DEFAULT_INITIAL_OPERATION_MODE,
-    DEFAULT_COMMAND_FORMAT,
+    DEFAULT_MAX_TEMP,
+    DEFAULT_MIN_TEMP,
+    DEFAULT_NAME,
     DEFAULT_PROTOCOL,
-    COMMAND_FORMAT_RAW,
-    COMMAND_FORMAT_BROADLINK,
+    DEFAULT_TARGET_TEMP,
+    DOMAIN,
+    TARGET_KEYS,
 )
-from .protocols.import_helper import get_protocol_info
+from .protocols.import_helper import discover_custom_protocols, get_protocol_info
+
+# Widest range found in SmartIR code sets; the protocol narrows it further
+TEMP_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=5, max=40, step=1, unit_of_measurement="°C", mode=NumberSelectorMode.BOX
+    )
+)
+MODE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=["off", "cool", "heat", "dry", "fan_only", "auto"],
+        mode=SelectSelectorMode.DROPDOWN,
+        translation_key="operation_mode",
+    )
+)
 
 
-def _get_esphome_raw_targets(hass) -> list[dict]:
+def _get_esphome_raw_targets(hass: HomeAssistant) -> list[SelectOptionDict]:
     """Find ESPHome actions matching this integration's raw-command contract.
 
     The integration calls the chosen esphome.* action with a single
@@ -53,10 +73,12 @@ def _get_esphome_raw_targets(hass) -> list[dict]:
     in the README is set up). Actions like send_nec/send_samsung/... take
     protocol-specific variables (code, bits, ...) and are not compatible.
     """
-    services = hass.services.async_services().get("esphome", {})
+    services = hass.services.async_services_for_domain("esphome")
     return sorted(
         (
-            {"value": f"esphome.{name}", "label": name.replace("_", " ").title()}
+            SelectOptionDict(
+                value=f"esphome.{name}", label=name.replace("_", " ").title()
+            )
             for name in services
             if "send_raw" in name
         ),
@@ -64,223 +86,199 @@ def _get_esphome_raw_targets(hass) -> list[dict]:
     )
 
 
-def _get_protocol_options(hass):
-    """Get available protocols with descriptions."""
-    from .protocols.import_helper import discover_custom_protocols
+def _get_protocol_options(hass: HomeAssistant) -> list[SelectOptionDict]:
+    """Get available protocols with descriptions. Blocking."""
     discover_custom_protocols(hass)
 
-    info = get_protocol_info()
     options = []
-    for name in sorted(info.keys()):
-        desc = info[name].get("description", name)
-        models = info[name].get("supported_models", [])
-        if models:
-            label = f"{desc} ({', '.join(models)})"
-        else:
-            label = desc
-        options.append({"value": name, "label": label})
+    for name, info in sorted(get_protocol_info().items()):
+        label = info["description"] or name
+        models = ", ".join(info["supported_models"])
+        # SmartIR descriptions already contain the models
+        if models and models not in label:
+            label = f"{label} ({models})"
+        options.append(SelectOptionDict(value=name, label=label))
     return options
 
 
-class TranscoldConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+async def _async_device_schema(hass: HomeAssistant) -> dict[vol.Marker, Any]:
+    """Return the fields choosing protocol and transmitter."""
+    schema: dict[vol.Marker, Any] = {
+        vol.Required(CONF_PROTOCOL, default=DEFAULT_PROTOCOL): SelectSelector(
+            SelectSelectorConfig(
+                options=await hass.async_add_executor_job(_get_protocol_options, hass),
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        ),
+    }
+    if "infrared" in hass.config.components:
+        schema[vol.Optional(CONF_INFRARED_ENTITY)] = EntitySelector(
+            EntitySelectorConfig(
+                domain="infrared",
+                exclude_entities=[
+                    state.entity_id
+                    for state in hass.states.async_all("infrared")
+                    if state.attributes.get("device_class") == "receiver"
+                ],
+            )
+        )
+    schema[vol.Optional(CONF_REMOTE_ENTITY)] = EntitySelector(
+        EntitySelectorConfig(domain="remote", integration="broadlink")
+    )
+    schema[vol.Optional(CONF_ESPHOME_SERVICE)] = SelectSelector(
+        SelectSelectorConfig(
+            # Suggests discovered esphome.*send_raw* actions but still accepts
+            # free text for setups this heuristic cannot detect.
+            options=_get_esphome_raw_targets(hass),
+            mode=SelectSelectorMode.DROPDOWN,
+            custom_value=True,
+        )
+    )
+    return schema
+
+
+def _settings_schema(current: dict[str, Any]) -> dict[vol.Marker, Any]:
+    """Return the fields shared by the config and the options flow."""
+    return {
+        vol.Optional(
+            CONF_MIN_TEMP, default=current.get(CONF_MIN_TEMP, DEFAULT_MIN_TEMP)
+        ): TEMP_SELECTOR,
+        vol.Optional(
+            CONF_MAX_TEMP, default=current.get(CONF_MAX_TEMP, DEFAULT_MAX_TEMP)
+        ): TEMP_SELECTOR,
+        vol.Optional(
+            CONF_TARGET_TEMP, default=current.get(CONF_TARGET_TEMP, DEFAULT_TARGET_TEMP)
+        ): TEMP_SELECTOR,
+        vol.Optional(
+            CONF_INITIAL_OPERATION_MODE,
+            default=current.get(
+                CONF_INITIAL_OPERATION_MODE, DEFAULT_INITIAL_OPERATION_MODE
+            ),
+        ): MODE_SELECTOR,
+    }
+
+
+def _validate_settings(user_input: dict[str, Any]) -> dict[str, str]:
+    """Check the temperature range."""
+    if user_input[CONF_MIN_TEMP] >= user_input[CONF_MAX_TEMP]:
+        return {CONF_MAX_TEMP: "invalid_range"}
+    return {}
+
+
+def _validate_target(hass: HomeAssistant, user_input: dict[str, Any]) -> dict[str, str]:
+    """Check that exactly one transmitter is chosen and can emit IR."""
+    targets = [key for key in TARGET_KEYS if user_input.get(key)]
+    if not targets:
+        return {"base": "need_target"}
+    if len(targets) > 1:
+        return {"base": "multiple_targets"}
+    if remote_entity := user_input.get(CONF_REMOTE_ENTITY):
+        # remote.send_command only reaches real IR blasters via the Broadlink
+        # integration; TV/media remotes (Android TV, Apple TV, ...) silently
+        # accept the call but cannot emit IR.
+        entry = er.async_get(hass).async_get(remote_entity)
+        if entry is None or entry.platform != "broadlink":
+            return {CONF_REMOTE_ENTITY: "not_ir_remote"}
+    return {}
+
+
+def _unique_id(data: dict[str, Any]) -> str:
+    """Return the unique ID: one entry per transmitter and protocol."""
+    target = next(data[key] for key in TARGET_KEYS if data.get(key))
+    return f"{target}_{data[CONF_PROTOCOL]}"
+
+
+class TranscoldConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Transcold IR Climate."""
 
     VERSION = 1
 
-    def _remote_can_transmit_ir(self, remote_entity: str | None) -> bool:
-        """Check that the chosen remote entity can actually emit IR.
-
-        Only Broadlink remotes accept base64 IR payloads via
-        remote.send_command. If no remote entity was chosen (ESPHome
-        target instead), there is nothing to validate.
-        """
-        if not remote_entity:
-            return True
-        registry = er.async_get(self.hass)
-        entry = registry.async_get(remote_entity)
-        return entry is not None and entry.platform == "broadlink"
-
-    async def async_step_user(self, user_input=None) -> ConfigFlowResult:
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Handle the initial step."""
-        errors = {}
+        errors: dict[str, str] = {}
 
         if user_input is not None:
-            target = user_input.get(CONF_REMOTE_ENTITY) or user_input.get(
-                CONF_ESPHOME_SERVICE
+            errors = _validate_target(self.hass, user_input) | _validate_settings(
+                user_input
             )
-            if not target:
-                errors["base"] = "need_target"
-            elif not self._remote_can_transmit_ir(
-                user_input.get(CONF_REMOTE_ENTITY)
-            ):
-                # remote.send_command only reaches real IR blasters via the
-                # Broadlink integration; TV/media remotes (Android TV, Apple
-                # TV, ...) silently accept the call but cannot emit IR.
-                errors[CONF_REMOTE_ENTITY] = "not_ir_remote"
-            else:
-                await self.async_set_unique_id(
-                    f"{target}_{user_input[CONF_PROTOCOL]}"
-                )
+            if not errors:
+                await self.async_set_unique_id(_unique_id(user_input))
                 self._abort_if_unique_id_configured()
+                name = user_input[CONF_NAME].strip() or DEFAULT_NAME
                 return self.async_create_entry(
-                    title=user_input[CONF_NAME],
-                    data=user_input,
+                    title=name, data={**user_input, CONF_NAME: name}
                 )
 
-        # Discover protocols
-        protocol_options = await self.hass.async_add_executor_job(
-            _get_protocol_options, self.hass
-        )
-
-        if not protocol_options:
-            return self.async_abort(reason="no_protocols")
-
-        esphome_options = _get_esphome_raw_targets(self.hass)
-
-        data_schema = vol.Schema(
+        schema = vol.Schema(
             {
                 vol.Required(CONF_NAME, default=DEFAULT_NAME): str,
-                vol.Required(CONF_PROTOCOL, default=DEFAULT_PROTOCOL): SelectSelector(
-                    SelectSelectorConfig(
-                        # {value, label} pairs so imported SmartIR code sets
-                        # show manufacturer/model instead of the raw name
-                        options=protocol_options,
-                        mode=SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Optional(CONF_REMOTE_ENTITY): EntitySelector(
-                    EntitySelectorConfig(
-                        domain="remote", integration="broadlink"
-                    )
-                ),
-                vol.Optional(CONF_ESPHOME_SERVICE): SelectSelector(
-                    SelectSelectorConfig(
-                        # Suggests discovered esphome.*send_raw* actions but
-                        # still accepts free text for setups this heuristic
-                        # cannot detect (e.g. a custom variable/service name).
-                        options=esphome_options,
-                        mode=SelectSelectorMode.DROPDOWN,
-                        custom_value=True,
-                    )
-                ),
-                vol.Optional(CONF_MIN_TEMP, default=DEFAULT_MIN_TEMP): NumberSelector(
-                    NumberSelectorConfig(
-                        min=16, max=30, step=1, mode=NumberSelectorMode.BOX
-                    )
-                ),
-                vol.Optional(CONF_MAX_TEMP, default=DEFAULT_MAX_TEMP): NumberSelector(
-                    NumberSelectorConfig(
-                        min=16, max=30, step=1, mode=NumberSelectorMode.BOX
-                    )
-                ),
-                vol.Optional(
-                    CONF_TARGET_TEMP, default=DEFAULT_TARGET_TEMP
-                ): NumberSelector(
-                    NumberSelectorConfig(
-                        min=16, max=30, step=1, mode=NumberSelectorMode.BOX
-                    )
-                ),
-                vol.Optional(
-                    CONF_INITIAL_OPERATION_MODE,
-                    default=DEFAULT_INITIAL_OPERATION_MODE,
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=["off", "cool", "heat", "dry", "fan_only", "auto"],
-                        mode=SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Optional(
-                    CONF_COMMAND_FORMAT, default=DEFAULT_COMMAND_FORMAT
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[COMMAND_FORMAT_RAW, COMMAND_FORMAT_BROADLINK],
-                        mode=SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+                **await _async_device_schema(self.hass),
+                **_settings_schema({}),
             }
         )
-
         return self.async_show_form(
             step_id="user",
-            data_schema=data_schema,
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change protocol or transmitter of an existing device."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            errors = _validate_target(self.hass, user_input)
+            if not errors:
+                unique_id = _unique_id(user_input)
+                if any(
+                    other.unique_id == unique_id and other.entry_id != entry.entry_id
+                    for other in self._async_current_entries()
+                ):
+                    return self.async_abort(reason="already_configured")
+                kept = {k: v for k, v in entry.data.items() if k not in TARGET_KEYS}
+                return self.async_update_reload_and_abort(
+                    entry, unique_id=unique_id, data={**kept, **user_input}
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(await _async_device_schema(self.hass)),
+                entry.data if user_input is None else user_input,
+            ),
             errors=errors,
         )
 
     @staticmethod
     @callback
-    def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
-    ) -> config_entries.OptionsFlow:
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         """Create the options flow."""
         return TranscoldOptionsFlow()
 
 
-class TranscoldOptionsFlow(config_entries.OptionsFlow):
-    """Handle options flow for Transcold IR Climate.
+class TranscoldOptionsFlow(OptionsFlowWithReload):
+    """Handle options; the entry reloads by itself when they change."""
 
-    Note: self.config_entry is provided by the OptionsFlow base class; it
-    must NOT be assigned in __init__ (read-only property since HA 2024.12).
-    """
-
-    async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Manage the options."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            errors = _validate_settings(user_input)
+            if not errors:
+                return self.async_create_entry(data=user_input)
 
-        data = self.config_entry.data
-        options = self.config_entry.options
-
-        data_schema = vol.Schema(
-            {
-                vol.Optional(
-                    CONF_MIN_TEMP,
-                    default=options.get(CONF_MIN_TEMP, data.get(CONF_MIN_TEMP, DEFAULT_MIN_TEMP)),
-                ): NumberSelector(
-                    NumberSelectorConfig(
-                        min=16, max=30, step=1, mode=NumberSelectorMode.BOX
-                    )
-                ),
-                vol.Optional(
-                    CONF_MAX_TEMP,
-                    default=options.get(CONF_MAX_TEMP, data.get(CONF_MAX_TEMP, DEFAULT_MAX_TEMP)),
-                ): NumberSelector(
-                    NumberSelectorConfig(
-                        min=16, max=30, step=1, mode=NumberSelectorMode.BOX
-                    )
-                ),
-                vol.Optional(
-                    CONF_TARGET_TEMP,
-                    default=options.get(CONF_TARGET_TEMP, data.get(CONF_TARGET_TEMP, DEFAULT_TARGET_TEMP)),
-                ): NumberSelector(
-                    NumberSelectorConfig(
-                        min=16, max=30, step=1, mode=NumberSelectorMode.BOX
-                    )
-                ),
-                vol.Optional(
-                    CONF_INITIAL_OPERATION_MODE,
-                    default=options.get(
-                        CONF_INITIAL_OPERATION_MODE,
-                        data.get(CONF_INITIAL_OPERATION_MODE, DEFAULT_INITIAL_OPERATION_MODE),
-                    ),
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=["off", "cool", "heat", "dry", "fan_only", "auto"],
-                        mode=SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Optional(
-                    CONF_COMMAND_FORMAT,
-                    default=options.get(
-                        CONF_COMMAND_FORMAT,
-                        data.get(CONF_COMMAND_FORMAT, DEFAULT_COMMAND_FORMAT),
-                    ),
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[COMMAND_FORMAT_RAW, COMMAND_FORMAT_BROADLINK],
-                        mode=SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-            }
+        current = {**self.config_entry.data, **self.config_entry.options}
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(_settings_schema(current)), user_input
+            ),
+            errors=errors,
         )
-
-        return self.async_show_form(step_id="init", data_schema=data_schema)

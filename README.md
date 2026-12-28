@@ -11,13 +11,15 @@ Das mitgelieferte Transcold-Protokoll ist aus [IRremoteESP8266](https://github.c
 - **SmartIR-Import**: hunderte fertige Klima-Code-Sets nutzbar, ohne Programmieren
 - **Eigene Protokolle** als Python-Datei importierbar — update-sicher in `/config/transcold_ir/`
 - Kompatibel mit der **HVAC Card**
+- **Infrarot-Entitäten** (Home Assistant ab 2026.4): sendet über jede `infrared`-Entität, z.B. ESPHome-IR-Proxy oder Broadlink, ohne eigene ESPHome-Action
 - **Broadlink**: sendet Base64-Pakete (`b64:...`) über `remote.send_command` — wird automatisch erkannt
 - **ESPHome**: sendet rohe IR-Timings über eine ESPHome-Action (siehe unten); SmartIR-Base64-Codes werden dafür automatisch zurück in Timings dekodiert
 - Unterstützte Modi: Cool, Heat, Dry, Fan Only, Auto
 - Lüfterstufen: Auto, Low, Medium, High
 - Swing (als Toggle-Kommando, wie beim Original-Handsender)
-- Konfiguration über UI (Config Flow)
-- HACS-kompatibel
+- Letzter Zustand bleibt nach einem Neustart von Home Assistant erhalten
+- Konfiguration über UI; Sender und Protokoll lassen sich nachträglich ändern (**Neu konfigurieren**)
+- HACS-kompatibel, getestet mit Home Assistant 2025.8 bis 2026.12
 
 ## Installation
 
@@ -26,7 +28,7 @@ Das mitgelieferte Transcold-Protokoll ist aus [IRremoteESP8266](https://github.c
 1. HACS → Integrationen → Benutzerdefinierte Repositorys
 2. URL: `https://github.com/magicx78/transcold_ir_climate`
 3. Kategorie: **Integration**
-4. Installieren (benötigt ein GitHub-Release, z.B. `v1.1.0`)
+4. Installieren und Home Assistant neu starten
 
 ### Manuell
 
@@ -37,13 +39,19 @@ Das mitgelieferte Transcold-Protokoll ist aus [IRremoteESP8266](https://github.c
 
 1. Einstellungen → Geräte & Dienste → Integration hinzufügen
 2. **Transcold IR Climate** suchen
-3. **Entweder** eine IR-Remote Entity auswählen (z.B. `remote.wohnzimmer`, Broadlink)
-   **oder** einen ESPHome-Service eintragen (z.B. `esphome.ir_proxy_send_raw_command`)
-4. Name, Temperaturbereich und Standardmodus festlegen
+3. Protokoll und **genau einen** Sender auswählen:
+   - **Infrarot-Entität** (empfohlen, ab Home Assistant 2026.4), z.B. `infrared.ir_proxy`
+   - **Broadlink-Remote**, z.B. `remote.wohnzimmer`
+   - **ESPHome-Aktion**, z.B. `esphome.ir_proxy_send_raw_command`
+4. Name, Temperaturbereich sowie Modus und Zieltemperatur für den ersten Start festlegen
 
-Das Befehlsformat wird für Broadlink-Remotes automatisch auf `broadlink` (Base64) gesetzt — `remote.send_command` akzeptiert bei Broadlink nur gelernte Befehlsnamen oder `b64:`-Base64, niemals rohe Timing-Listen.
+Temperaturbereich und Startwerte lassen sich später über **Konfigurieren** ändern, Sender und Protokoll über **Neu konfigurieren**. Beides gilt sofort und die Entität bleibt dieselbe.
 
-> **Hinweis:** In der Remote-Auswahl erscheinen ausschließlich Broadlink-Remotes. TV-/Media-Remotes (Android TV, Apple TV …) tauchen zwar in HA als `remote`-Entity auf, können aber physikalisch kein Infrarot senden. Für andere IR-Sender den ESPHome-Pfad nutzen.
+Das Befehlsformat ergibt sich aus dem Sender: Broadlink-Remotes bekommen Base64, alle anderen rohe Timings. `remote.send_command` akzeptiert bei Broadlink nur gelernte Befehlsnamen oder `b64:`-Base64, niemals rohe Timing-Listen.
+
+> **Hinweis:** In der Remote-Auswahl erscheinen ausschließlich Broadlink-Remotes. TV-/Media-Remotes (Android TV, Apple TV …) tauchen zwar in HA als `remote`-Entity auf, können aber physikalisch kein Infrarot senden. Für andere IR-Sender eine Infrarot-Entität oder den ESPHome-Pfad nutzen.
+
+Ist der Sender nicht erreichbar, zeigt auch das Klimagerät „nicht verfügbar“. Schlägt das Senden fehl, erscheint eine Fehlermeldung und der angezeigte Zustand bleibt unverändert.
 
 ## Panel: Geräte, Bibliothek und Import
 
@@ -102,7 +110,9 @@ Datei im Panel auf **Import** ziehen (oder nach `/config/transcold_ir/protocols/
 
 ## ESPHome IR-Proxy einrichten
 
-Rohe Timings lassen sich nicht über `remote.send_command` senden (ESPHome erzeugt gar keine `remote`-Entity). Stattdessen im ESPHome-Node eine Action definieren:
+Am einfachsten ist die [`infrared`-Komponente von ESPHome](https://esphome.io/components/infrared/): Der Sender erscheint dann in Home Assistant als Infrarot-Entität und lässt sich direkt auswählen.
+
+Für ältere Versionen oder eigene Setups geht es auch über eine Action. Rohe Timings lassen sich nicht über `remote.send_command` senden (ESPHome erzeugt gar keine `remote`-Entity). Dafür im ESPHome-Node eine Action definieren:
 
 ```yaml
 remote_transmitter:
@@ -120,7 +130,7 @@ api:
             code: !lambda "return command;"
 ```
 
-In der Integration dann als ESPHome-Service `esphome.<nodename>_send_raw_command` eintragen. Die Integration ruft ihn mit `{"command": [5944, -7563, 555, ...]}` auf (positiv = Mark, negativ = Space).
+In der Integration dann als ESPHome-Aktion `esphome.<nodename>_send_raw_command` eintragen. Die Integration ruft ihn mit `{"command": [5944, -7563, 555, ...]}` auf (positiv = Mark, negativ = Space).
 
 ## Beispiel HVAC Card
 
@@ -153,7 +163,7 @@ features:
 | Alt (YAML) | Neu (UI) |
 |---|---|
 | `name: Klima Wohnbereich` | Name in der UI |
-| `command_topic` | IR-Remote Entity / ESPHome-Service auswählen |
+| `command_topic` | IR-Sender auswählen |
 | `state_topic` | Nicht mehr nötig |
 | `temperature_sensor` | Separater Sensor in HA |
 | `protocol: TRANSCOLD` | Protokoll `transcold` in der UI |
@@ -178,12 +188,13 @@ MSB                                              LSB
 ## Tests
 
 ```bash
-python -m pytest tests/          # alle Tests
+pip install -r requirements_test.txt
+python -m pytest                 # alle Tests
 python tests/test_transcold_protocol.py   # einzeln, ohne pytest
 python tests/test_smartir_codeset.py
 ```
 
-`test_transcold_protocol.py` vergleicht den Encoder gegen eine unabhängige Transkription von `IRsend::sendTranscold` und die im IRremoteESP8266-Header dokumentierten Raw-Captures. `test_smartir_codeset.py` prüft Validierung, Kommando-Lookup und die Base64-↔-Timings-Umrechnung.
+`test_transcold_protocol.py` vergleicht den Encoder gegen eine unabhängige Transkription von `IRsend::sendTranscold` und die im IRremoteESP8266-Header dokumentierten Raw-Captures. `test_smartir_codeset.py` prüft Validierung, Kommando-Lookup und die Base64-↔-Timings-Umrechnung. `test_integration.py` startet die Integration in Home Assistant und prüft Entität, Konfiguration und Panel-API.
 
 ## Unterstützte Geräte
 

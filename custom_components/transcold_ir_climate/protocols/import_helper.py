@@ -31,7 +31,9 @@ class MyACProtocol(BaseIRProtocol):
 """
 
 import importlib.util
+import inspect
 import logging
+import threading
 from pathlib import Path
 
 from homeassistant.core import HomeAssistant
@@ -42,6 +44,17 @@ from .base import BaseIRProtocol
 from .smartir_codeset import SmartIRCodesetError, make_codeset_protocol
 
 _LOGGER = logging.getLogger(__name__)
+
+# Discovery runs in executor threads, and Home Assistant sets up several config
+# entries in parallel: without a lock they change PROTOCOLS under each other.
+_REGISTRY_LOCK = threading.RLock()
+
+# Modules that belong to the integration itself (legacy location only)
+_OWN_MODULES = ("__init__", "base", "import_helper", "transcold", "smartir_codeset")
+
+
+class ProtocolImportError(ValueError):
+    """Raised when a custom protocol file cannot be used."""
 
 
 def get_data_dir(hass: HomeAssistant) -> Path:
@@ -62,11 +75,14 @@ def _load_protocol_module(file_path: Path) -> set[str]:
         f"custom_components.transcold_ir_climate.protocols.{module_name}",
         file_path,
     )
-    if spec is None or spec.loader is None:
+    if spec is None:
         return set()
 
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Not loader.exec_module(): that may run a stale __pycache__ entry when a
+    # file is replaced twice within a second.
+    code = compile(file_path.read_bytes(), str(file_path), "exec")
+    exec(code, module.__dict__)  # noqa: S102
 
     registered: set[str] = set()
     for attr_name in dir(module):
@@ -75,6 +91,7 @@ def _load_protocol_module(file_path: Path) -> set[str]:
             isinstance(attr, type)
             and issubclass(attr, BaseIRProtocol)
             and attr is not BaseIRProtocol
+            and not inspect.isabstract(attr)
             and getattr(attr, "name", None)
             and attr.name not in BUILTIN_PROTOCOLS
         ):
@@ -82,7 +99,7 @@ def _load_protocol_module(file_path: Path) -> set[str]:
             attr.source_file = file_path.name
             register_protocol(attr.name, attr)
             registered.add(attr.name)
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Registered custom IR protocol: %s (%s)",
                 attr.name,
                 getattr(attr, "description", "No description"),
@@ -96,8 +113,12 @@ def discover_custom_protocols(hass: HomeAssistant) -> None:
     Reconciles the registry with what is on disk, so protocols whose file was
     deleted disappear without needing a restart.
     """
-    skip = ("__init__", "base", "import_helper", "transcold", "smartir_codeset")
+    with _REGISTRY_LOCK:
+        _discover_python_protocols(hass)
+        _discover_codesets(hass)
 
+
+def _discover_python_protocols(hass: HomeAssistant) -> None:
     # Legacy location inside the integration + update-safe location
     legacy = Path(
         hass.config.path("custom_components", "transcold_ir_climate", "protocols")
@@ -110,7 +131,7 @@ def discover_custom_protocols(hass: HomeAssistant) -> None:
         if not base_path.exists():
             continue
         for file_path in sorted(base_path.glob("*.py")):
-            if file_path.stem in skip:
+            if base_path == legacy and file_path.stem in _OWN_MODULES:
                 continue
             try:
                 found |= _load_protocol_module(file_path)
@@ -130,11 +151,38 @@ def discover_custom_protocols(hass: HomeAssistant) -> None:
         if name not in found:
             unregister_protocol(name)
 
-    discover_codesets(hass)
+
+def import_python_protocol(hass: HomeAssistant, file_name: str, content: str) -> list[str]:
+    """Store a custom protocol file; return the protocols it provides.
+
+    Blocking - run in executor. A file that does not load or defines no
+    protocol is rejected, and a previous version of it is kept.
+    """
+    target = get_data_dir(hass) / CUSTOM_PROTOCOLS_SUBDIR / file_name
+    with _REGISTRY_LOCK:
+        previous = target.read_bytes() if target.exists() else None
+        target.write_text(content, encoding="utf-8")
+        try:
+            names = _load_protocol_module(target)
+            if not names:
+                raise ProtocolImportError(
+                    "No complete BaseIRProtocol subclass with a unique 'name' found"
+                )
+        except Exception as err:
+            if previous is None:
+                target.unlink()
+            else:
+                target.write_bytes(previous)
+            discover_custom_protocols(hass)
+            if isinstance(err, ProtocolImportError):
+                raise
+            raise ProtocolImportError(f"{type(err).__name__}: {err}") from err
+        discover_custom_protocols(hass)
+    return sorted(names)
 
 
-def discover_codesets(hass: HomeAssistant) -> None:
-    """(Re)register all SmartIR code sets. Blocking - run in executor."""
+def _discover_codesets(hass: HomeAssistant) -> None:
+    """(Re)register all SmartIR code sets."""
     codes_dir = get_data_dir(hass) / CODES_SUBDIR
 
     found: set[str] = set()
@@ -163,8 +211,14 @@ def discover_codesets(hass: HomeAssistant) -> None:
 def get_protocol_info() -> dict:
     """Get info about all registered protocols."""
     info = {}
-    for name, protocol_class in PROTOCOLS.items():
-        proto = protocol_class()
+    with _REGISTRY_LOCK:
+        protocols = list(PROTOCOLS.items())
+    for name, protocol_class in protocols:
+        try:
+            proto = protocol_class()
+        except Exception as err:  # one broken custom protocol must not hide the rest
+            _LOGGER.warning("Skipping IR protocol %s: %s", name, err)
+            continue
         info[name] = {
             "name": proto.name,
             "description": proto.description,

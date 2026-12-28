@@ -1,0 +1,3 @@
+# Python 3.14 for current Home Assistant versions. The plugin pins the Home
+# Assistant version it was built for; CI installs the newest one on top.
+pytest-homeassistant-custom-component

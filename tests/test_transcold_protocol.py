@@ -11,10 +11,8 @@ of the integration code so both can be compared against each other.
 """
 
 import base64
-import importlib.util
 import struct
 import sys
-import types
 from pathlib import Path
 
 COMPONENT_DIR = Path(__file__).resolve().parent.parent / (
@@ -26,20 +24,6 @@ COMPONENT_DIR = Path(__file__).resolve().parent.parent / (
 # homeassistant.
 sys.path.insert(0, str(COMPONENT_DIR))
 from protocols.transcold import TranscoldProtocol  # noqa: E402
-
-# Load const.py + transcold_codec.py as a synthetic package so the codec's
-# relative import works without pulling in homeassistant.
-_pkg = types.ModuleType("tic")
-_pkg.__path__ = [str(COMPONENT_DIR)]
-sys.modules["tic"] = _pkg
-for _mod in ("const", "transcold_codec"):
-    _spec = importlib.util.spec_from_file_location(
-        f"tic.{_mod}", COMPONENT_DIR / f"{_mod}.py"
-    )
-    _module = importlib.util.module_from_spec(_spec)
-    sys.modules[f"tic.{_mod}"] = _module
-    _spec.loader.exec_module(_module)
-TranscoldCodec = sys.modules["tic.transcold_codec"].TranscoldCodec
 
 
 # --- Reference: literal transcription of the C++ code ----------------------
@@ -165,8 +149,6 @@ def test_raw_timings_match_cpp_reference():
         expected = cpp_send_transcold(state)
         actual = PROTO.encode_to_raw_timings(state)
         assert actual == expected, f"raw timings mismatch for 0x{state:06X}"
-        # Codec module must produce the identical stream.
-        assert TranscoldCodec.encode_to_raw_timings(state) == expected
 
 
 def test_first_data_bit_is_msb():
@@ -215,13 +197,6 @@ def test_broadlink_packet():
     # Broadlink tick sanity: header mark 5944 us -> ~195 units (one byte);
     # with the old wrong 32.84 divisor it would have been 181.
     assert payload[0] == round(5944 * 269 / 8192) == 195
-
-
-def test_broadlink_codec_matches_protocol():
-    for state in (0xE96554, PROTO.STATE_OFF, PROTO.STATE_SWING):
-        assert TranscoldCodec.encode_to_broadlink(state) == (
-            PROTO.encode_to_broadlink(state)
-        )
 
 
 def test_swing_toggle():

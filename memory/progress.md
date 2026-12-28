@@ -1,6 +1,20 @@
 # Progress
 
-## Aktueller Stand (2026-08-16)
+## Aktueller Stand (2026-12-28)
+
+**v1.3.0 — Audit + Home Assistant 2026.12**
+
+- Klima-Attribute auf `native_*` umgestellt (alte Namen enden mit 2027.11,
+  Warnung stand im Live-Log). Fallback für Versionen vor 2026.11.
+- Neuer Sendertyp: `infrared`-Entitäten (HA ab 2026.4).
+- Zustand übersteht Neustarts, Swing-Toggle bleibt synchron, Neu
+  konfigurieren, Optionen wirken sofort. Details im PR.
+- `transcold_codec.py` (toter Zwilling von `protocols/transcold.py`) entfernt.
+- `tests/test_integration.py` läuft in echtem Home Assistant, CI mit
+  Python 3.13 und 3.14 (neueste HA-Version).
+- Noch nicht an einer echten Klimaanlage geprüft.
+
+## Stand 2026-08-16
 
 **v1.2.0 — Panel + IR-Code-Bibliothek** (Release live, per HACS installiert)
 

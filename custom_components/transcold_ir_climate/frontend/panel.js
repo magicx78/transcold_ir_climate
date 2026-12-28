@@ -26,6 +26,7 @@ const STRINGS = {
     library_hint: "SmartIR-Code-Sets für hunderte Klimageräte findest du unter",
     import_ok: "importiert - als Protokoll wählbar:",
     import_failed: "Import fehlgeschlagen",
+    delete_failed: "Löschen fehlgeschlagen",
     invalid_file: "Ungültige Datei",
     loading: "Lade…",
     error_loading: "Fehler beim Laden",
@@ -56,6 +57,7 @@ const STRINGS = {
     library_hint: "SmartIR code sets for hundreds of AC units are available at",
     import_ok: "imported - selectable as protocol:",
     import_failed: "Import failed",
+    delete_failed: "Delete failed",
     invalid_file: "Invalid file",
     loading: "Loading…",
     error_loading: "Failed to load",
@@ -73,6 +75,8 @@ class TranscoldIrPanel extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    if (this._menu) this._menu.hass = hass;
+    if (this._built) this._updateStates();
     if (!this._built) {
       this._built = true;
       this._t = STRINGS[(hass.language || "en").startsWith("de") ? "de" : "en"];
@@ -81,8 +85,21 @@ class TranscoldIrPanel extends HTMLElement {
     }
   }
 
+  set narrow(narrow) {
+    this._narrow = narrow;
+    if (this._menu) this._menu.narrow = narrow;
+  }
+
   set panel(panel) {
     this._panel = panel;
+  }
+
+  // Live state without re-rendering (and without another API call)
+  _updateStates() {
+    this.shadowRoot.querySelectorAll("[data-state]").forEach((el) => {
+      const state = this._hass.states[el.dataset.state]?.state;
+      if (state && el.textContent !== state) el.textContent = state;
+    });
   }
 
   _render() {
@@ -158,7 +175,7 @@ class TranscoldIrPanel extends HTMLElement {
       </style>
       <div class="wrap">
         <header>
-          <h1>Transcold IR Climate</h1>
+          <h1><ha-menu-button></ha-menu-button>Transcold IR Climate</h1>
           <p>${t.subtitle}</p>
         </header>
         <nav>
@@ -169,6 +186,10 @@ class TranscoldIrPanel extends HTMLElement {
         <div id="content"></div>
       </div>
     `;
+    // Without it there is no way to open the sidebar on a phone
+    this._menu = this.shadowRoot.querySelector("ha-menu-button");
+    this._menu.hass = this._hass;
+    this._menu.narrow = this._narrow;
     this.shadowRoot.querySelectorAll("nav button").forEach((b) =>
       b.addEventListener("click", () => {
         this._tab = b.dataset.tab;
@@ -196,7 +217,7 @@ class TranscoldIrPanel extends HTMLElement {
       else if (this._tab === "library") await this._renderLibrary(el);
       else this._renderImport(el);
     } catch (err) {
-      el.innerHTML = `<div class="empty">${this._t.error_loading}: ${err.message || err}</div>`;
+      el.innerHTML = `<div class="empty">${this._t.error_loading}: ${esc(errText(err))}</div>`;
     }
   }
 
@@ -205,7 +226,7 @@ class TranscoldIrPanel extends HTMLElement {
     const { devices } = await this._api("GET", "devices");
     const cards = devices
       .map((d) => {
-        const target = d.remote_entity || d.esphome_service || "-";
+        const target = d.target || "-";
         const state =
           (d.entity_id && this._hass.states[d.entity_id]?.state) ||
           d.state ||
@@ -216,8 +237,9 @@ class TranscoldIrPanel extends HTMLElement {
             <div class="row">
               <div>
                 <div class="title">${esc(d.title)}${warn}</div>
-                <div class="meta">${d.entity_id ? esc(d.entity_id) + " · " : ""}${t.state}: ${esc(state)}</div>
+                <div class="meta">${d.entity_id ? esc(d.entity_id) + " · " : ""}${t.state}: <span${d.entity_id ? ` data-state="${esc(d.entity_id)}"` : ""}>${esc(state)}</span></div>
                 <div class="meta">${t.protocol}: ${esc(d.protocol || "-")} · ${t.target}: ${esc(target)}</div>
+                ${!d.loaded && d.reason ? `<div class="meta">${esc(d.reason)}</div>` : ""}
               </div>
             </div>
           </div>`;
@@ -259,7 +281,7 @@ class TranscoldIrPanel extends HTMLElement {
               <div>
                 <div class="title">${esc(p.description || p.name)} ${badge}</div>
                 <div class="meta">${t.protocol}: <code>${esc(p.name)}</code>${file ? " · " + esc(file) : ""}</div>
-                <div class="meta">${t.temp_range}: ${p.min_temp}-${p.max_temp} °C · ${t.modes}: ${p.hvac_modes.join(", ")} · ${t.fans}: ${p.fan_modes.join(", ")}</div>
+                <div class="meta">${t.temp_range}: ${esc(p.min_temp)}-${esc(p.max_temp)} °C · ${t.modes}: ${esc(p.hvac_modes.join(", "))} · ${t.fans}: ${esc(p.fan_modes.join(", "))}</div>
               </div>
               ${del}
             </div>
@@ -267,14 +289,17 @@ class TranscoldIrPanel extends HTMLElement {
       })
       .join("");
 
+    // Python files that provide a protocol already have a card above
+    const loaded = new Set(Object.values(protocols).map((p) => p.source));
     const pyFiles = items
-      .filter((i) => i.type === "python")
+      .filter((i) => i.type === "python" && !loaded.has(i.filename))
       .map(
         (i) => `
           <div class="card">
             <div class="row">
               <div>
-                <div class="title">${esc(i.filename)} <span class="badge">${t.custom_py}</span></div>
+                <div class="title">${esc(i.filename)} <span class="badge warn">${t.invalid_file}</span></div>
+                <div class="meta">${t.custom_py}</div>
               </div>
               <div class="actions"><button class="danger" data-file="${esc(i.filename)}">${t.delete}</button></div>
             </div>
@@ -307,7 +332,12 @@ class TranscoldIrPanel extends HTMLElement {
     el.querySelectorAll("button.danger").forEach((b) =>
       b.addEventListener("click", async () => {
         if (!confirm(t.delete_confirm)) return;
-        await this._api("DELETE", `codesets/${encodeURIComponent(b.dataset.file)}`);
+        b.disabled = true;
+        try {
+          await this._api("DELETE", `codesets/${encodeURIComponent(b.dataset.file)}`);
+        } catch (err) {
+          alert(`${t.delete_failed}: ${errText(err)}`);
+        }
         this._refresh();
       })
     );
@@ -332,7 +362,11 @@ class TranscoldIrPanel extends HTMLElement {
       input.click();
     });
     drop.addEventListener("click", () => input.click());
-    input.addEventListener("change", () => this._importFiles(input.files));
+    input.addEventListener("click", (e) => e.stopPropagation());
+    input.addEventListener("change", async () => {
+      await this._importFiles([...input.files]);
+      input.value = ""; // allow picking the same file again
+    });
 
     ["dragenter", "dragover"].forEach((ev) =>
       drop.addEventListener(ev, (e) => {
@@ -353,6 +387,7 @@ class TranscoldIrPanel extends HTMLElement {
     const t = this._t;
     const status = this.shadowRoot.getElementById("status");
     const lines = [];
+    let failed = false;
     for (const file of files) {
       try {
         const content = await file.text();
@@ -362,15 +397,20 @@ class TranscoldIrPanel extends HTMLElement {
         });
         const proto = result.protocol ? ` <code>${esc(result.protocol)}</code>` : "";
         lines.push(`✔ ${esc(file.name)} ${t.import_ok}${proto}`);
-        status.className = "ok";
       } catch (err) {
-        const detail = err?.body?.detail || err?.body?.error || err.message || err;
-        lines.push(`✘ ${esc(file.name)}: ${t.import_failed} (${esc(String(detail))})`);
-        status.className = "err";
+        failed = true;
+        lines.push(`✘ ${esc(file.name)}: ${t.import_failed} (${esc(errText(err))})`);
       }
     }
+    status.className = failed ? "err" : "ok";
     status.innerHTML = lines.join("<br>");
   }
+}
+
+// hass.callApi rejects with {error, status_code, body}, not with an Error
+function errText(err) {
+  const b = err?.body;
+  return String(b?.detail || b?.error || b?.message || err?.message || err?.error || err);
 }
 
 function esc(value) {
@@ -379,4 +419,6 @@ function esc(value) {
   })[c]);
 }
 
-customElements.define("transcold-ir-panel", TranscoldIrPanel);
+if (!customElements.get("transcold-ir-panel")) {
+  customElements.define("transcold-ir-panel", TranscoldIrPanel);
+}
