@@ -43,14 +43,18 @@ async def async_register_panel(hass: HomeAssistant, version: str) -> None:
         if store.get("panel_registered"):
             return
 
-        frontend_path = Path(__file__).parent / "frontend"
-        await hass.http.async_register_static_paths(
-            [
-                StaticPathConfig(
-                    FRONTEND_STATIC_URL, str(frontend_path), cache_headers=False
-                )
-            ]
-        )
+        # Static paths cannot be removed again, so they outlive the panel:
+        # registering them on every reload would pile up duplicate routes.
+        if not store.get("static_registered"):
+            frontend_path = Path(__file__).parent / "frontend"
+            await hass.http.async_register_static_paths(
+                [
+                    StaticPathConfig(
+                        FRONTEND_STATIC_URL, str(frontend_path), cache_headers=False
+                    )
+                ]
+            )
+            store["static_registered"] = True
 
         await panel_custom.async_register_panel(
             hass,

@@ -49,6 +49,11 @@ _FAN_TO_PROTOCOL = {
 }
 
 
+def _fan_to_protocol(fan: str) -> str | None:
+    """Map a SmartIR fan name, ignoring case ("Low", "HIGH", ...)."""
+    return _FAN_TO_PROTOCOL.get(str(fan).lower())
+
+
 def broadlink_b64_to_raw(b64_command: str) -> list[int]:
     """Decode a Broadlink Base64 IR packet into raw timings (us).
 
@@ -111,21 +116,43 @@ def validate_smartir_climate(data: dict) -> dict:
     if not isinstance(commands, dict) or not commands:
         raise SmartIRCodesetError("Missing 'commands' object")
 
-    modes = [m for m in data.get("operationModes", []) if m in _MODE_TO_PROTOCOL]
+    # A mode only counts if there are commands for it
+    modes = [
+        m
+        for m in _as_list(data.get("operationModes"))
+        if m in _MODE_TO_PROTOCOL and commands.get(m)
+    ]
     if not modes:
         raise SmartIRCodesetError(
             f"No usable operationModes in {data.get('operationModes')}"
         )
 
+    try:
+        min_temp = int(float(data.get("minTemperature", 16)))
+        max_temp = int(float(data.get("maxTemperature", 30)))
+    except (TypeError, ValueError) as err:
+        raise SmartIRCodesetError("Invalid minTemperature/maxTemperature") from err
+    if min_temp > max_temp:
+        raise SmartIRCodesetError("minTemperature is above maxTemperature")
+
     return {
-        "manufacturer": data.get("manufacturer", "Unknown"),
-        "models": data.get("supportedModels", []),
-        "min_temp": int(data.get("minTemperature", 16)),
-        "max_temp": int(data.get("maxTemperature", 30)),
+        "manufacturer": str(data.get("manufacturer", "Unknown")),
+        "models": _as_list(data.get("supportedModels")),
+        "min_temp": min_temp,
+        "max_temp": max_temp,
         "operation_modes": modes,
-        "fan_modes": data.get("fanModes", []),
-        "has_off": "off" in commands,
+        "fan_modes": _as_list(data.get("fanModes")),
+        "has_off": isinstance(commands.get("off"), str),
     }
+
+
+def _as_list(value) -> list[str]:
+    """Return a list of strings, tolerating null and single values."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        value = [value]
+    return [str(item) for item in value]
 
 
 class SmartIRCodesetProtocol(BaseIRProtocol):
@@ -144,7 +171,9 @@ class SmartIRCodesetProtocol(BaseIRProtocol):
         commands = self.codeset["commands"]
 
         if mode not in self.mode_keys:
-            mode = next(iter(self.mode_keys))
+            raise SmartIRCodesetError(
+                f"Mode {mode} is not part of {self.source_file}"
+            )
         node = commands[self.mode_keys[mode]]
         if isinstance(node, str):
             return node
@@ -161,16 +190,16 @@ class SmartIRCodesetProtocol(BaseIRProtocol):
         # Optional swing layer (pick a stable default), then temperature
         for _ in range(2):
             keys = list(node.keys())
-            temp_keys = [k for k in keys if _is_int(k)]
+            temp_keys = [k for k in keys if _is_number(k)]
             if temp_keys:
-                target = min(
-                    temp_keys, key=lambda k: abs(int(k) - int(temp))
-                )
+                target = min(temp_keys, key=lambda k: abs(float(k) - temp))
                 node = node[target]
-            else:
+            elif keys:
                 node = node[keys[0]]
             if isinstance(node, str):
                 return node
+            if not isinstance(node, dict):
+                break
 
         raise SmartIRCodesetError(
             f"No command found for mode={mode}, temp={temp}, fan={fan} "
@@ -213,9 +242,9 @@ class SmartIRCodesetProtocol(BaseIRProtocol):
         )
 
 
-def _is_int(value: str) -> bool:
+def _is_number(value: str) -> bool:
     try:
-        int(value)
+        float(value)
     except (TypeError, ValueError):
         return False
     return True
@@ -231,9 +260,9 @@ def make_codeset_protocol(path: Path) -> type[SmartIRCodesetProtocol]:
         for m in info["operation_modes"]
     }
     fan_keys = {
-        _FAN_TO_PROTOCOL[f]: f
+        proto: f
         for f in info["fan_modes"]
-        if f in _FAN_TO_PROTOCOL
+        if (proto := _fan_to_protocol(f)) is not None
     }
     if not fan_keys:
         fan_keys = {"auto": "auto"}
@@ -249,6 +278,8 @@ def make_codeset_protocol(path: Path) -> type[SmartIRCodesetProtocol]:
         "default_temp": min(max(22, info["min_temp"]), info["max_temp"]),
         "hvac_modes": ["off"] + sorted(mode_keys.keys()),
         "fan_modes": list(fan_keys.keys()),
+        "default_mode": next(iter(mode_keys)),
+        "default_fan": "auto" if "auto" in fan_keys else next(iter(fan_keys)),
         "supports_swing": False,
         "codeset": data,
         "mode_keys": mode_keys,

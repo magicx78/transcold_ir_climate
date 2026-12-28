@@ -1,5 +1,21 @@
 # Decisions & Learnings
 
+## 2026-12-28 — Audit (v1.3.0)
+
+- **Assumed State wird als Extra-Daten gespeichert, nicht aus dem
+  Entity-State gelesen.** Der ist "unavailable", wenn der Sender beim
+  Herunterfahren offline ist, und seine Temperaturen sind schon umgerechnet.
+- **Erst senden, dann Zustand übernehmen** (`_async_apply`) statt vorher
+  ändern und bei Fehlern zurückrollen.
+- **Swing im ausgeschalteten Zustand** wird gemerkt und nach dem Einschalten
+  gesendet. Vorher war die Anzeige ab da dauerhaft vertauscht.
+- **`infrared` wird erst beim Einrichten importiert**, damit die Integration
+  auch auf Versionen ohne diese Komponente lädt.
+- **Mindestversion 2025.8** wegen `OptionsFlowWithReload`. Kein Update-Listener:
+  der verträgt sich seit 2026.12 nicht mit dem Neu-konfigurieren-Flow.
+- **`tests/ha_preload.py`** überbrückt, dass das Test-Plugin bei 2026.10
+  stehen geblieben ist. Kann weg, sobald es 2026.12 unterstützt.
+
 ## 2026-08-16 — Race-Condition beim Mehrfach-Setup (v1.2.2)
 
 ### Entscheidung

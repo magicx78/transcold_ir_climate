@@ -3,41 +3,81 @@
     "step": {
       "user": {
         "title": "Set up Transcold IR Climate",
-        "description": "Select your IR remote entity (e.g. Broadlink) OR enter an ESPHome service that transmits raw IR timings.",
+        "description": "Choose the protocol and exactly one IR transmitter.",
         "data": {
           "name": "Name",
-          "remote_entity": "IR Remote Entity (Broadlink etc.)",
-          "esphome_service": "ESPHome service (e.g. esphome.ir_proxy_send_raw_command)",
-          "min_temp": "Minimum Temperature",
-          "max_temp": "Maximum Temperature",
-          "target_temp": "Target Temperature",
-          "initial_operation_mode": "Initial Operation Mode",
-          "command_format": "Command Format (auto-detected for Broadlink)",
-          "protocol": "IR Protocol"
+          "protocol": "IR protocol",
+          "infrared_entity": "Infrared entity (recommended)",
+          "remote_entity": "Broadlink remote",
+          "esphome_service": "ESPHome action",
+          "min_temp": "Minimum temperature",
+          "max_temp": "Maximum temperature",
+          "target_temp": "Target temperature on first start",
+          "initial_operation_mode": "Operation mode on first start"
+        },
+        "data_description": {
+          "infrared_entity": "An IR transmitter Home Assistant knows as an infrared entity, for example an ESPHome IR proxy or a Broadlink.",
+          "remote_entity": "Alternative for Broadlink devices without an infrared entity.",
+          "esphome_service": "Alternative for ESPHome devices with their own action, e.g. esphome.ir_proxy_send_raw_command.",
+          "initial_operation_mode": "Afterwards Home Assistant restores the last state after a restart."
+        }
+      },
+      "reconfigure": {
+        "title": "Change transmitter or protocol",
+        "description": "Entity, name and history are kept. Choose exactly one IR transmitter.",
+        "data": {
+          "protocol": "IR protocol",
+          "infrared_entity": "Infrared entity (recommended)",
+          "remote_entity": "Broadlink remote",
+          "esphome_service": "ESPHome action"
+        },
+        "data_description": {
+          "infrared_entity": "An IR transmitter Home Assistant knows as an infrared entity, for example an ESPHome IR proxy or a Broadlink.",
+          "remote_entity": "Alternative for Broadlink devices without an infrared entity.",
+          "esphome_service": "Alternative for ESPHome devices with their own action, e.g. esphome.ir_proxy_send_raw_command."
         }
       }
     },
     "error": {
-      "need_target": "Select an IR remote entity or enter an ESPHome service.",
-      "not_ir_remote": "This remote cannot transmit IR codes. Only Broadlink remotes are supported here (TV/media remotes like Android TV cannot emit IR). Use an ESPHome service for other IR transmitters."
+      "need_target": "Choose exactly one transmitter: infrared entity, Broadlink remote or ESPHome action.",
+      "multiple_targets": "More than one transmitter is selected. Please choose only one.",
+      "not_ir_remote": "This remote cannot send IR codes. Only Broadlink remotes are supported here (TV/media remotes such as Android TV cannot emit IR). Use an infrared entity or an ESPHome action for other IR transmitters.",
+      "invalid_range": "The maximum temperature must be above the minimum."
     },
     "abort": {
-      "already_configured": "This IR remote is already configured.",
-      "no_protocols": "No IR protocols found."
+      "already_configured": "There already is a device for this transmitter and protocol.",
+      "reconfigure_successful": "The device was updated."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Transcold IR Climate Options",
-        "description": "Adjust the AC settings.",
+        "title": "Transcold IR Climate options",
+        "description": "Changes apply immediately, no restart needed.",
         "data": {
-          "min_temp": "Minimum Temperature",
-          "max_temp": "Maximum Temperature",
-          "target_temp": "Target Temperature",
-          "initial_operation_mode": "Initial Operation Mode",
-          "command_format": "Command Format (auto-detected for Broadlink)"
+          "min_temp": "Minimum temperature",
+          "max_temp": "Maximum temperature",
+          "target_temp": "Target temperature on first start",
+          "initial_operation_mode": "Operation mode on first start"
+        },
+        "data_description": {
+          "initial_operation_mode": "Afterwards Home Assistant restores the last state after a restart."
         }
+      }
+    },
+    "error": {
+      "invalid_range": "The maximum temperature must be above the minimum."
+    }
+  },
+  "selector": {
+    "operation_mode": {
+      "options": {
+        "off": "Off",
+        "cool": "Cool",
+        "heat": "Heat",
+        "dry": "Dry",
+        "fan_only": "Fan only",
+        "auto": "Auto"
       }
     }
   }

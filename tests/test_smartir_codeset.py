@@ -249,6 +249,46 @@ def test_fan_only_mode_alias():
     assert cls().encode(mode="fan_only", temp=22, fan="auto") == B64_COOL_22
 
 
+def test_half_degree_keys_and_fan_case():
+    """Half-degree tables and capitalised fan names are usable."""
+    data = dict(CODESET, operationModes=["cool"], fanModes=["Low", "HIGH"])
+    data["commands"] = {
+        "off": B64_OFF,
+        "cool": {"Low": {"21.5": "a", "22.0": "b"}, "HIGH": {"21.5": "c", "22.0": "d"}},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        cls = make_codeset_protocol(_write_codeset(tmp, data))
+    assert cls.fan_modes == ["low", "high"]
+    assert cls.default_fan == "low"  # there is no "auto" in this file
+    assert cls().encode(mode="cool", temp=22, fan="high") == "d"
+
+
+def test_mode_without_commands_is_not_offered():
+    data = dict(CODESET, operationModes=["cool", "dry"])
+    with tempfile.TemporaryDirectory() as tmp:
+        cls = make_codeset_protocol(_write_codeset(tmp, data))
+    assert cls.hvac_modes == ["off", "cool"]
+    try:
+        cls().encode(mode="dry", temp=22, fan="auto")
+    except SmartIRCodesetError:
+        return
+    raise AssertionError("a missing mode must not silently send another one")
+
+
+def test_validate_rejects_malformed_fields():
+    """Broken files give a reason instead of an internal error."""
+    for change in (
+        {"minTemperature": None},
+        {"minTemperature": 30, "maxTemperature": 16},
+        {"operationModes": None},
+    ):
+        try:
+            validate_smartir_climate(dict(CODESET, **change))
+        except SmartIRCodesetError:
+            continue
+        raise AssertionError(f"expected SmartIRCodesetError for {change}")
+
+
 if __name__ == "__main__":
     failures = 0
     for _name, _fn in sorted(globals().items()):

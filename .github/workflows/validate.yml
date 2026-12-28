@@ -14,25 +14,51 @@ jobs:
     name: hassfest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: home-assistant/actions/hassfest@master
 
   hacs:
     name: HACS
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: hacs/action@main
         with:
           category: integration
 
   tests:
-    name: Protocol tests
+    name: Tests (Python ${{ matrix.python }}${{ matrix.latest && ', newest Home Assistant' || '' }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Last Home Assistant version for Python 3.13
+          - python: "3.13"
+            latest: false
+          - python: "3.14"
+            latest: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
-      - run: pip install pytest
-      - run: python -m pytest tests/ -q
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements_test.txt
+      - name: Install the newest Home Assistant
+        # Separate step: the test plugin pins an older version
+        if: matrix.latest
+        run: pip install --upgrade homeassistant
+      - name: Install what the used core integrations need
+        run: |
+          python - <<'EOF' > core_requirements.txt
+          import json
+          from pathlib import Path
+          import homeassistant
+          components = Path(homeassistant.__file__).parent / "components"
+          for name in ("frontend", "infrared"):
+              manifest = components / name / "manifest.json"
+              if manifest.exists():
+                  print(*json.loads(manifest.read_text()).get("requirements", []), sep="\n")
+          EOF
+          pip install -r core_requirements.txt
+      - run: python -m pytest -q

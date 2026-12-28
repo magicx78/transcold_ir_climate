@@ -3,41 +3,81 @@
     "step": {
       "user": {
         "title": "Transcold IR Climate einrichten",
-        "description": "Wähle deine IR-Remote Entity (z.B. Broadlink) ODER gib einen ESPHome-Service an, der rohe IR-Timings sendet.",
+        "description": "Wähle das Protokoll und genau einen IR-Sender.",
         "data": {
           "name": "Name",
-          "remote_entity": "IR-Remote Entity (Broadlink etc.)",
-          "esphome_service": "ESPHome-Service (z.B. esphome.ir_proxy_send_raw_command)",
+          "protocol": "IR-Protokoll",
+          "infrared_entity": "Infrarot-Entität (empfohlen)",
+          "remote_entity": "Broadlink-Remote",
+          "esphome_service": "ESPHome-Aktion",
           "min_temp": "Minimale Temperatur",
           "max_temp": "Maximale Temperatur",
-          "target_temp": "Zieltemperatur",
-          "initial_operation_mode": "Anfänglicher Betriebsmodus",
-          "command_format": "Befehlsformat (für Broadlink automatisch erkannt)",
-          "protocol": "IR-Protokoll"
+          "target_temp": "Zieltemperatur beim ersten Start",
+          "initial_operation_mode": "Betriebsmodus beim ersten Start"
+        },
+        "data_description": {
+          "infrared_entity": "IR-Sender, den Home Assistant als infrared-Entität kennt, zum Beispiel ESPHome-IR-Proxy oder Broadlink.",
+          "remote_entity": "Alternative für Broadlink-Geräte ohne Infrarot-Entität.",
+          "esphome_service": "Alternative für ESPHome-Geräte mit eigener Aktion, z.B. esphome.ir_proxy_send_raw_command.",
+          "initial_operation_mode": "Danach stellt Home Assistant nach einem Neustart den letzten Zustand wieder her."
+        }
+      },
+      "reconfigure": {
+        "title": "Sender oder Protokoll ändern",
+        "description": "Entität, Name und Verlauf bleiben erhalten. Wähle genau einen IR-Sender.",
+        "data": {
+          "protocol": "IR-Protokoll",
+          "infrared_entity": "Infrarot-Entität (empfohlen)",
+          "remote_entity": "Broadlink-Remote",
+          "esphome_service": "ESPHome-Aktion"
+        },
+        "data_description": {
+          "infrared_entity": "IR-Sender, den Home Assistant als infrared-Entität kennt, zum Beispiel ESPHome-IR-Proxy oder Broadlink.",
+          "remote_entity": "Alternative für Broadlink-Geräte ohne Infrarot-Entität.",
+          "esphome_service": "Alternative für ESPHome-Geräte mit eigener Aktion, z.B. esphome.ir_proxy_send_raw_command."
         }
       }
     },
     "error": {
-      "need_target": "Wähle eine IR-Remote Entity oder gib einen ESPHome-Service an.",
-      "not_ir_remote": "Diese Remote kann keine IR-Codes senden. Hier werden nur Broadlink-Remotes unterstützt (TV-/Media-Remotes wie Android TV können kein IR aussenden). Nutze für andere IR-Sender einen ESPHome-Service."
+      "need_target": "Wähle genau einen Sender: Infrarot-Entität, Broadlink-Remote oder ESPHome-Aktion.",
+      "multiple_targets": "Es ist mehr als ein Sender ausgewählt. Bitte nur einen davon angeben.",
+      "not_ir_remote": "Diese Remote kann keine IR-Codes senden. Hier werden nur Broadlink-Remotes unterstützt (TV-/Media-Remotes wie Android TV können kein IR aussenden). Nutze für andere IR-Sender eine Infrarot-Entität oder eine ESPHome-Aktion.",
+      "invalid_range": "Die maximale Temperatur muss über der minimalen liegen."
     },
     "abort": {
-      "already_configured": "Diese IR-Remote ist bereits konfiguriert.",
-      "no_protocols": "Keine IR-Protokolle gefunden."
+      "already_configured": "Für diesen Sender und dieses Protokoll gibt es bereits ein Gerät.",
+      "reconfigure_successful": "Das Gerät wurde umgestellt."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Transcold IR Climate Optionen",
-        "description": "Passe die Einstellungen der Klimaanlage an.",
+        "description": "Änderungen gelten sofort, ein Neustart ist nicht nötig.",
         "data": {
           "min_temp": "Minimale Temperatur",
           "max_temp": "Maximale Temperatur",
-          "target_temp": "Zieltemperatur",
-          "initial_operation_mode": "Anfänglicher Betriebsmodus",
-          "command_format": "Befehlsformat (für Broadlink automatisch erkannt)"
+          "target_temp": "Zieltemperatur beim ersten Start",
+          "initial_operation_mode": "Betriebsmodus beim ersten Start"
+        },
+        "data_description": {
+          "initial_operation_mode": "Danach stellt Home Assistant nach einem Neustart den letzten Zustand wieder her."
         }
+      }
+    },
+    "error": {
+      "invalid_range": "Die maximale Temperatur muss über der minimalen liegen."
+    }
+  },
+  "selector": {
+    "operation_mode": {
+      "options": {
+        "off": "Aus",
+        "cool": "Kühlen",
+        "heat": "Heizen",
+        "dry": "Entfeuchten",
+        "fan_only": "Nur Lüfter",
+        "auto": "Automatik"
       }
     }
   }
